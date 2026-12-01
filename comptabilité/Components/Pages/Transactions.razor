@@ -26,6 +26,14 @@
         </button>
     </div>
 
+    @if (!string.IsNullOrEmpty(notice))
+    {
+        <div class="alert alert-success d-flex justify-content-between align-items-start gap-2" role="status">
+            <span>@notice</span>
+            <button type="button" class="btn-close" aria-label="Fermer le message" @onclick="() => notice = null"></button>
+        </div>
+    }
+
     <!-- Synthèse de la période -->
     <div class="tx-kpis">
         <div class="tx-kpi tx-kpi--expense">
@@ -320,10 +328,25 @@
                             <label for="transactions-champ-12" class="form-label">Description</label>
                             <InputTextArea id="transactions-champ-12" class="form-control" @bind-Value="currentTransaction.Description" rows="3" />
                         </div>
-                        <div class="d-flex justify-content-end gap-2">
+                        <div class="d-flex flex-wrap justify-content-end gap-2 tx-modal-actions">
                             <button type="button" class="btn btn-secondary" @onclick="CloseModal">Annuler</button>
-                            <button type="submit" class="btn btn-primary">Enregistrer</button>
+                            <button type="button" class="btn btn-outline-primary" aria-expanded="@(repeatOpen ? "true" : "false")" aria-controls="tx-repeat-panel" @onclick="ToggleRepeat">
+                                <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Répéter aux mois suivants
+                            </button>
+                            <button type="submit" class="btn btn-primary" @onclick="() => repeatRequested = false">Enregistrer</button>
                         </div>
+                        @if (repeatOpen)
+                        {
+                            <div class="tx-repeat" id="tx-repeat-panel">
+                                <label for="transactions-repeat-until" class="form-label">Répéter jusqu'au mois de</label>
+                                <input id="transactions-repeat-until" type="month" class="form-control" min="@RepeatMinMonth" max="@RepeatMaxMonth"
+                                       value="@repeatUntil" @oninput="e => repeatUntil = e.Value?.ToString() ?? string.Empty" />
+                                <p class="form-text tx-repeat-summary" aria-live="polite">@RepeatSummary</p>
+                                <button type="submit" class="btn btn-primary" disabled="@(RepeatDates.Count == 0)" @onclick="() => repeatRequested = true">
+                                    <i class="bi bi-arrow-repeat" aria-hidden="true"></i> Enregistrer et créer @RepeatDates.Count copie@(RepeatDates.Count > 1 ? "s" : "")
+                                </button>
+                            </div>
+                        }
                     </EditForm>
                 </div>
             </div>
@@ -349,6 +372,128 @@
     private int? selectedClientId;
     private Poste? selectedPoste;
     private string? statusMessage;
+    private string? notice;
+
+    // Répétition aux mois suivants
+    private const int MaxRepeatMonths = 36;
+    private bool repeatOpen;
+    private bool repeatRequested;
+    private string repeatUntil = string.Empty; // format yyyy-MM
+
+    private DateTime? RepeatEndMonth =>
+        DateTime.TryParseExact(repeatUntil, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fin)
+            ? new DateTime(fin.Year, fin.Month, 1)
+            : null;
+
+    private string RepeatMinMonth => currentTransaction.Date.AddMonths(1).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+    private string RepeatMaxMonth => currentTransaction.Date.AddMonths(MaxRepeatMonths).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+    // Dates des copies : même jour du mois (ramené à la fin du mois si besoin), un mois de plus à chaque fois
+    private List<DateTime> RepeatDates
+    {
+        get
+        {
+            var dates = new List<DateTime>();
+            var fin = RepeatEndMonth;
+            if (fin == null) return dates;
+
+            var depart = currentTransaction.Date;
+            for (var i = 1; i <= MaxRepeatMonths; i++)
+            {
+                var date = depart.AddMonths(i);
+                if (new DateTime(date.Year, date.Month, 1) > fin.Value) break;
+                dates.Add(date);
+            }
+            return dates;
+        }
+    }
+
+    private string RepeatSummary
+    {
+        get
+        {
+            var dates = RepeatDates;
+            if (dates.Count == 0)
+                return "Choisissez un mois postérieur à celui de la transaction.";
+
+            var debut = dates[0].ToString("MMMM yyyy", Fr);
+            var fin = dates[^1].ToString("MMMM yyyy", Fr);
+            var resume = dates.Count == 1
+                ? $"1 copie en {debut}, avec les mêmes informations."
+                : $"{dates.Count} copies, de {debut} à {fin}, avec les mêmes informations (date décalée d'un mois à chaque fois). Un mois qui contient déjà une transaction identique est ignoré.";
+
+            var premier = AdapterLibelle(currentTransaction.Libelle, currentTransaction.Date, dates[0]);
+            if (!string.Equals(premier, currentTransaction.Libelle, StringComparison.Ordinal))
+                resume += $" Le mois et l'année écrits dans le libellé sont mis à jour (ex. « {premier} »).";
+
+            return resume;
+        }
+    }
+
+    // Formes écrites d'un mois dans un libellé (complètes puis abrégées), pour mettre à jour « nov 2026 » en « déc 2026 »
+    private static readonly string[][] MoisFormes =
+    {
+        new[] { "janvier", "janv", "jan" },
+        new[] { "février", "fevrier", "févr", "fevr", "fév", "fev" },
+        new[] { "mars" },
+        new[] { "avril", "avr" },
+        new[] { "mai" },
+        new[] { "juin" },
+        new[] { "juillet", "juil", "jui" },
+        new[] { "août", "aout", "aoû", "aou" },
+        new[] { "septembre", "sept", "sep" },
+        new[] { "octobre", "oct" },
+        new[] { "novembre", "nov" },
+        new[] { "décembre", "decembre", "déc", "dec" }
+    };
+    private static readonly string[] MoisLongs = { "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre" };
+    private static readonly string[] MoisCourts = { "janv", "fév", "mars", "avr", "mai", "juin", "juil", "août", "sept", "oct", "nov", "déc" };
+
+    private static string AdapterLibelle(string? libelle, DateTime depart, DateTime cible)
+    {
+        if (string.IsNullOrWhiteSpace(libelle)) return libelle ?? string.Empty;
+
+        var formes = string.Join("|", MoisFormes[depart.Month - 1].OrderByDescending(f => f.Length).Select(System.Text.RegularExpressions.Regex.Escape));
+        var resultat = System.Text.RegularExpressions.Regex.Replace(
+            libelle,
+            $@"(?<![\p{{L}}\p{{N}}])({formes})(?![\p{{L}}\p{{N}}])",
+            m =>
+            {
+                var trouve = m.Value;
+                var texte = trouve.Length >= 5 ? MoisLongs[cible.Month - 1] : MoisCourts[cible.Month - 1];
+                if (trouve.Length > 1 && trouve == trouve.ToUpperInvariant())
+                    return texte.ToUpperInvariant();
+                if (char.IsUpper(trouve[0]))
+                    return char.ToUpperInvariant(texte[0]) + texte.Substring(1);
+                return texte;
+            },
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        return System.Text.RegularExpressions.Regex.Replace(
+            resultat,
+            $@"(?<![\p{{L}}\p{{N}}]){depart.Year}(?![\p{{L}}\p{{N}}])",
+            cible.Year.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void ToggleRepeat()
+    {
+        repeatOpen = !repeatOpen;
+        repeatRequested = false;
+        if (!repeatOpen) return;
+
+        // Par défaut : jusqu'à décembre de l'année de la transaction (ou le mois suivant si elle est en décembre)
+        var date = currentTransaction.Date;
+        var cible = date.Month < 12 ? new DateTime(date.Year, 12, 1) : new DateTime(date.Year, 12, 1).AddMonths(1);
+        repeatUntil = cible.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+    }
+
+    private void ResetRepeat()
+    {
+        repeatOpen = false;
+        repeatRequested = false;
+        repeatUntil = string.Empty;
+    }
+
     private int? selectedMonthYear;
     private string searchText = string.Empty;
     private bool isLoadingMonth;
@@ -575,6 +720,8 @@
         currentTransaction.ReservationId = null;
         selectedPoste = null;
         statusMessage = null;
+        notice = null;
+        ResetRepeat();
         showModal = true;
     }
 
@@ -598,6 +745,8 @@
         selectedClientId = transaction.ClientId;
         selectedPoste = transaction.Poste;
         statusMessage = null;
+        notice = null;
+        ResetRepeat();
         showModal = true;
     }
 
@@ -637,11 +786,15 @@
             return;
         }
 
+        var repeatDates = repeatRequested ? RepeatDates : new List<DateTime>();
+        var saved = false;
+
         if (currentTransaction.Id == 0)
         {
             // Nouvelle transaction : définir l'UtilisateurId
             currentTransaction.UtilisateurId = userId.Value;
             db.Transactions.Add(currentTransaction);
+            saved = true;
         }
         else
         {
@@ -665,10 +818,73 @@
                 existing.ClientId = currentTransaction.ClientId;
                 existing.ReservationId = currentTransaction.ReservationId;
                 db.Transactions.Update(existing);
+                saved = true;
+            }
+        }
+
+        // Copies aux mois suivants (sans la réservation, propre à la transaction d'origine)
+        var created = 0;
+        var skipped = 0;
+        if (saved && repeatDates.Count > 0)
+        {
+            var type = currentTransaction.Type;
+            var libelle = currentTransaction.Libelle;
+            var montant = currentTransaction.Montant;
+            var posteId = currentTransaction.PosteId;
+            var voitureId = currentTransaction.VoitureId;
+            var clientId = currentTransaction.ClientId;
+
+            var debutFenetre = new DateTime(repeatDates[0].Year, repeatDates[0].Month, 1);
+            var finFenetre = new DateTime(repeatDates[^1].Year, repeatDates[^1].Month, 1).AddMonths(1);
+
+            // Transactions identiques déjà présentes sur la période (même libellé d'origine ou libellé du mois) : on ne les double pas
+            var dejaPresentes = await db.Transactions
+                .Where(t => t.UtilisateurId == userId.Value
+                            && t.Date >= debutFenetre && t.Date < finFenetre
+                            && t.Type == type && t.Montant == montant
+                            && t.PosteId == posteId && t.VoitureId == voitureId && t.ClientId == clientId)
+                .Select(t => new { t.Date, t.Libelle })
+                .ToListAsync();
+
+            var depart = currentTransaction.Date;
+            foreach (var date in repeatDates)
+            {
+                var libelleCopie = AdapterLibelle(libelle, depart, date);
+                if (dejaPresentes.Any(d => d.Date.Year == date.Year && d.Date.Month == date.Month
+                                           && (d.Libelle == libelle || d.Libelle == libelleCopie)))
+                {
+                    skipped++;
+                    continue;
+                }
+
+                db.Transactions.Add(new Transaction
+                {
+                    Date = date,
+                    Montant = montant,
+                    Libelle = libelleCopie,
+                    Description = currentTransaction.Description,
+                    Type = type,
+                    PosteId = posteId,
+                    VoitureId = voitureId,
+                    ClientId = clientId,
+                    ReservationId = null,
+                    UtilisateurId = userId.Value
+                });
+                created++;
             }
         }
 
         await db.SaveChangesAsync();
+
+        if (repeatRequested && repeatDates.Count > 0)
+        {
+            var jusqua = repeatDates[^1].ToString("MMMM yyyy", Fr);
+            notice = created == 0
+                ? "Transaction enregistrée. Aucune copie créée : une transaction identique existe déjà pour chacun des mois demandés."
+                : $"Transaction enregistrée et répétée : {created} copie{(created > 1 ? "s" : "")} créée{(created > 1 ? "s" : "")} jusqu'en {jusqua}"
+                  + (skipped > 0 ? $" ({skipped} mois ignoré{(skipped > 1 ? "s" : "")}, transaction identique déjà présente)." : ".");
+        }
+
         statusMessage = null;
         CloseModal();
         await LoadRecap();
@@ -690,6 +906,7 @@
     private void CloseModal()
     {
         showModal = false;
+        ResetRepeat();
         currentTransaction = new();
         selectedPosteId = null;
         selectedVoitureId = null;

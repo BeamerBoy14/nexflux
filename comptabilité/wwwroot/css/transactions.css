@@ -903,3 +903,37 @@
         transition: none;
     }
 }
+
+/* Répétition aux mois suivants (fenêtre d'édition) */
+.tx-repeat {
+    margin-top: 1rem;
+    padding: 1rem;
+    border: 1px solid var(--card-border);
+    border-radius: 12px;
+    background: rgba(0, 204, 255, 0.05);
+}
+
+.tx-repeat .form-control {
+    max-width: 14rem;
+}
+
+.tx-repeat-summary {
+    margin: 0.6rem 0 0.9rem;
+    color: var(--text-secondary);
+}
+
+@media (max-width: 575.98px) {
+    .tx-repeat .form-control {
+        max-width: none;
+    }
+
+    .tx-repeat .btn {
+        width: 100%;
+    }
+}
+
+@media (max-width: 575.98px) {
+    .tx-modal-actions .btn {
+        flex: 1 1 100%;
+    }
+}
